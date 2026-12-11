@@ -10,6 +10,7 @@
 <header class="top"><div class="topin"><div class="brand"><span class="leaf">🌿</span><div>BreakThyme<small>CREW FLOW</small></div></div><div class="inline"><span id="who" class="hidden"></span><button id="signout" class="btn secondary hidden" onclick="signOut()">Sign out</button></div></div></header>
 <main class="wrap">
 <section id="auth" class="panel auth"><div class="eyebrow">Crew & event management</div><h1 id="authTitle">Welcome to BreakThyme</h1><p class="muted">Sign in to manage shifts, applications, attendance and job history.</p><div id="authError" class="note hidden"></div><form id="authForm"><div class="field"><label for="email">Email</label><input id="email" type="email" autocomplete="email" required></div><div class="field"><label for="password">Password</label><input id="password" type="password" autocomplete="current-password" minlength="8" required></div><div id="nameField" class="field hidden"><label for="name">Your name</label><input id="name" autocomplete="name"></div><button id="authSubmit" class="btn" type="submit">Sign in</button></form><p><button class="btn outline small" id="forgotPassword" type="button">Forgot password?</button></p><p class="muted" style="margin-bottom:0"><span id="authPrompt">New to BreakThyme?</span> <button class="btn outline small" id="authToggle" type="button" onclick="toggleAuth()">Create crew account</button></p></section>
+<section id="passwordRecovery" class="panel auth hidden"><h1>Set a new password</h1><p class="muted">Choose a new password for your BreakThyme account.</p><p id="recoveryError" class="note"></p><form id="recoveryForm"><div class="field"><label>New password</label><input id="newPassword" type="password" minlength="8" autocomplete="new-password" required></div><div class="field"><label>Confirm new password</label><input id="confirmPassword" type="password" minlength="8" autocomplete="new-password" required></div><button class="btn" id="savePassword" type="submit">Save new password</button></form></section>
 <section id="app" class="hidden"><div class="row"><div><div class="eyebrow" id="roleLabel">CREW WORKSPACE</div><h1 id="greeting">BreakThyme</h1><div class="muted">Your jobs and records are saved to the shared database.</div></div><div id="rolePill" class="badge"></div></div><div class="stats" id="stats"></div><nav class="tabs" id="tabs"></nav><div id="page"></div></section>
 <div class="footer">BreakThyme Crew Flow · Persistent records stored in Supabase.</div></main><div id="toast" class="toast" role="status"></div>
 <script type="module">
@@ -56,7 +57,36 @@ window.attendanceAction=async(job_id,crew_id)=>{const h=prompt('Enter total work
 window.paymentAction=async(job_id,crew_id)=>{const amount=prompt('Payment amount (MYR):');if(amount===null)return;const value=Number(amount);if(!Number.isFinite(value)||value<0){toast('Enter a valid payment amount.');return}const current=payments.find(p=>p.job_id===job_id&&p.crew_id===crew_id);const payload={job_id,crew_id,amount:value,payment_status:current?.payment_status||'pending',updated_at:new Date().toISOString()};const {error}=current?await db.from('payments').update(payload).eq('id',current.id):await db.from('payments').insert(payload);if(error)toast(errorText(error));else{toast('Payment record saved');await loadAll()}};
 function renderHistory(){const own=!isAdmin();const rows=own?jobs.filter(j=>j.status==='completed'&&applications.some(a=>a.job_id===j.id&&a.crew_id===user.id&&a.status==='approved')):jobs;$('page').innerHTML=`<div class="panel"><h2>${own?'My completed job history':'Job history & records'}</h2><div class="filters"><input id="histName" placeholder="Search event name"><input id="histFrom" type="date" aria-label="From date"><input id="histTo" type="date" aria-label="To date"><select id="histStatus"><option value="">All statuses</option>${['open','full','ongoing','completed','cancelled'].map(s=>`<option value="${s}">${statusLabel(s)}</option>`).join('')}</select></div><div id="historyList"></div></div>`;const update=()=>{const name=$('histName').value.toLowerCase(),from=$('histFrom').value,to=$('histTo').value,status=$('histStatus').value;const filtered=rows.filter(j=>(!name||j.title.toLowerCase().includes(name))&&(!from||j.event_date>=from)&&(!to||j.event_date<=to)&&(!status||j.status===status));$('historyList').innerHTML=filtered.length?filtered.slice().sort((a,b)=>b.event_date.localeCompare(a.event_date)).map(j=>historyCard(j,own)).join(''):'<div class="empty">No matching jobs found.</div>'};['histName','histFrom','histTo','histStatus'].forEach(id=>$(id).addEventListener('input',update));update()}
 function historyCard(j,own){const crew=applications.filter(a=>a.job_id===j.id&&(!own||a.crew_id===user.id)&&a.status==='approved');return `<article class="event"><div class="row"><div><h3>${esc(j.title)}</h3><div class="sub">${esc(j.venue)} · ${dateFmt(j.event_date)} · ${esc(j.start_time?.slice(0,5)||'')}–${esc(j.end_time?.slice(0,5)||'')}</div></div>${badge(j.status)}</div><p>${esc(j.description||'')}</p><h3 style="font-size:14px">${own?'Your records':'Assigned crew & records'}</h3>${crew.length?crew.map(a=>{const at=attendance.find(x=>x.job_id===j.id&&x.crew_id===a.crew_id),pm=payments.find(x=>x.job_id===j.id&&x.crew_id===a.crew_id);return `<div class="application"><b>${esc(own?'Your position':a.profiles?.display_name||'Crew member')}</b> · ${esc(a.position||'—')}<div class="sub">Attendance: ${esc(at?.attendance_status||'not recorded')} · Hours: ${at?.working_hours??'—'} · Payment: ${pm?`MYR ${Number(pm.amount).toFixed(2)} (${esc(pm.payment_status)})`:'not recorded'}</div></div>`}).join(''):'<p class="muted">No approved crew records.</p>'}${!own?`<div class="actions">${crew.map(a=>`<button class="btn outline small" onclick="attendanceAction('${j.id}','${a.crew_id}')">Edit hours: ${esc(a.profiles?.display_name||'crew')}</button><button class="btn outline small" onclick="paymentAction('${j.id}','${a.crew_id}')">Edit payment: ${esc(a.profiles?.display_name||'crew')}</button>`).join('')}<button class="btn danger small" onclick="deleteJob('${j.id}')">Delete permanently</button></div>`:''}</article>`}
+
+let recoveryMode=false;
+function showRecovery(){
+ recoveryMode=true;
+ $('auth').classList.add('hidden');
+ $('app').classList.add('hidden');
+ $('passwordRecovery').classList.remove('hidden');
+ $('recoveryError').textContent='';
+ $('newPassword').value='';
+ $('confirmPassword').value='';
+}
+$('recoveryForm').addEventListener('submit',async e=>{
+ e.preventDefault();
+ const password=$('newPassword').value,confirm=$('confirmPassword').value;
+ $('recoveryError').textContent='';
+ if(password.length<8){$('recoveryError').textContent='Password must be at least 8 characters.';return}
+ if(password!==confirm){$('recoveryError').textContent='Passwords do not match.';return}
+ $('savePassword').disabled=true;
+ try{
+  const {error}=await db.auth.updateUser({password});
+  if(error)throw error;
+  await db.auth.signOut();
+  recoveryMode=false;
+  $('passwordRecovery').classList.add('hidden');
+  user=null;profile=null;renderAuth();showAuthError('Password updated. Sign in with your new password.');
+ }catch(e){$('recoveryError').textContent=errorText(e)}
+ finally{$('savePassword').disabled=false}
+});
+
 // Applications list and records are explicitly reloaded after every mutation.
-const {data:{subscription}}=db.auth.onAuthStateChange((_event,session)=>{if(session?.user&&!user)setTimeout(()=>boot().catch(e=>showAuthError(errorText(e))),0);else if(!session?.user&&user){user=null;profile=null;renderAuth()}});
+const {data:{subscription}}=db.auth.onAuthStateChange((event,session)=>{if(event==='PASSWORD_RECOVERY'){showRecovery();return}if(session?.user&&!user)setTimeout(()=>boot().catch(e=>showAuthError(errorText(e))),0);else if(!session?.user&&user){user=null;profile=null;renderAuth()}});
 db.auth.getSession().then(({data})=>data.session?boot().catch(e=>{renderAuth();showAuthError(errorText(e))}):renderAuth());
 </script></body></html>
